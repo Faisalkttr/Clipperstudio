@@ -2,6 +2,7 @@
 captions (ASS) and FFmpeg rendering. Everything runs locally and is free."""
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import shutil
@@ -67,10 +68,12 @@ def slug(text: str, maxlen: int = 48) -> str:
 
 def unique_path(folder: Path, name: str) -> Path:
     folder.mkdir(parents=True, exist_ok=True)
-    p = folder / name
+    # Uploaded names must never escape the destination folder.
+    safe = Path(name).name or "upload"
+    p = folder / safe
     i = 1
     while p.exists():
-        p = folder / f"{Path(name).stem}_{i}{Path(name).suffix}"
+        p = folder / f"{Path(safe).stem}_{i}{Path(safe).suffix}"
         i += 1
     return p
 
@@ -160,12 +163,23 @@ def download_video(url: str, out_dir: Path, progress: Optional[Callable[[float],
 # transcription (faster-whisper) + subtitle import
 # --------------------------------------------------------------------------- #
 
+_WHISPER_MODELS: dict = {}
+
+
+def _whisper_model(model_size: str, device: str):
+    """Cache loaded Whisper models so repeat transcriptions skip the reload."""
+    key = (model_size, device)
+    if key not in _WHISPER_MODELS:
+        from faster_whisper import WhisperModel
+
+        compute = "float16" if device == "cuda" else "int8"
+        _WHISPER_MODELS[key] = WhisperModel(model_size, device=device, compute_type=compute)
+    return _WHISPER_MODELS[key]
+
+
 def transcribe(path: str | Path, model_size: str = "base", language: Optional[str] = None,
                device: str = "cpu", progress: Optional[Callable[[float], None]] = None) -> dict:
-    from faster_whisper import WhisperModel
-
-    compute = "float16" if device == "cuda" else "int8"
-    model = WhisperModel(model_size, device=device, compute_type=compute)
+    model = _whisper_model(model_size, device)
     seg_iter, info = model.transcribe(
         str(path), language=(language or None), word_timestamps=True,
         vad_filter=True, beam_size=1,
@@ -562,6 +576,10 @@ YUNET_FILE = MODEL_DIR / "face_detection_yunet_2023mar.onnx"
 YUNET_URLS = [
     "https://media.githubusercontent.com/media/opencv/opencv_zoo/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx",
 ]
+# SHA-256 of face_detection_yunet_2023mar.onnx from opencv_zoo. A downloaded
+# model is only written/loaded if it matches, so a compromised or truncated
+# download never reaches OpenCV.
+YUNET_SHA256 = "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4"
 FACE_PAD = 0.8        # extra width kept around each face, in face-widths (shoulders)
 CUT_JUMP = 0.20       # jump in subject position (fraction of frame width) treated as a camera cut
 _DETECTOR = None
@@ -581,18 +599,22 @@ def get_detector():
         import cv2
     except ImportError as e:
         raise RuntimeError("OpenCV is not installed. Run setup.bat again, or: pip install opencv-python-headless") from e
-    if not YUNET_FILE.exists():
+    def _yunet_verified() -> bool:
+        return (YUNET_FILE.exists()
+                and hashlib.sha256(YUNET_FILE.read_bytes()).hexdigest() == YUNET_SHA256)
+
+    if not _yunet_verified():
         for url in YUNET_URLS:
             try:
                 MODEL_DIR.mkdir(parents=True, exist_ok=True)
                 with urllib.request.urlopen(url, timeout=30) as r:
                     data = r.read()
-                if len(data) > 100_000:
+                if hashlib.sha256(data).hexdigest() == YUNET_SHA256:
                     YUNET_FILE.write_bytes(data)
                     break
             except Exception:
                 pass
-    if YUNET_FILE.exists() and hasattr(cv2, "FaceDetectorYN"):
+    if _yunet_verified() and hasattr(cv2, "FaceDetectorYN"):
         try:
             det = cv2.FaceDetectorYN.create(str(YUNET_FILE), "", (320, 320), 0.6, 0.3, 50)
             _DETECTOR = ("yunet", det)
@@ -941,7 +963,9 @@ def _filter_graph(eff: str, W: int, H: int, crop_x: float, has_ass: bool,
              f"[b]scale={W}:{H}:force_original_aspect_ratio=decrease[fg];"
              f"[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1")
     else:
-        g = "[0:v]setsar=1"
+        # Keep original framing, but scale to the (even) output size so
+        # odd-dimension sources still encode as yuv420p and previews shrink.
+        g = f"[0:v]scale={W}:{H}:flags=lanczos,setsar=1"
     return g + (",ass=cap.ass[v]" if has_ass else "[v]")
 
 

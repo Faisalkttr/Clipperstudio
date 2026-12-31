@@ -12,6 +12,17 @@ if errorlevel 1 (
   exit /b 1
 )
 
+python -c "import sys; sys.exit(0 if (3, 10) <= sys.version_info[:2] <= (3, 12) else 1)"
+if errorlevel 1 (
+  echo.
+  echo Clipper Studio needs Python 3.10 - 3.12. You have:
+  python --version
+  echo Install a supported version from https://www.python.org/downloads/
+  echo Tick "Add python.exe to PATH" in the installer, then run this file again.
+  pause
+  exit /b 1
+)
+
 if not exist venv\Scripts\activate.bat (
   echo Creating virtual environment...
   python -m venv venv

@@ -1,4 +1,7 @@
 [server]
+# Local app only: it can open local file paths and download URLs, so never
+# expose it on the network by default.
+address = "127.0.0.1"
 maxUploadSize = 8192
 headless = false
 
