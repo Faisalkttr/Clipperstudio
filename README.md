@@ -8,7 +8,8 @@ with burned-in captions. Everything runs on your PC. No accounts, no API keys, n
 1. Install **Python 3.10 - 3.12** from python.org. Tick **"Add python.exe to PATH"**.
 2. Double-click **`setup.bat`**. It creates a private environment, installs the packages, and installs
    FFmpeg through winget if you don't have it. If it installs FFmpeg, close the window afterwards.
-3. Double-click **`run.bat`**. Your browser opens at http://localhost:8501.
+3. Double-click **`run.bat`**. Your browser opens at http://localhost:8501. The app binds to
+   localhost only, so it is not reachable from other devices on your network.
 
 Later, just use `run.bat`.
 
